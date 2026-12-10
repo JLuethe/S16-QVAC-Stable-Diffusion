@@ -1,0 +1,96 @@
+--- a/ggml/src/ggml-hexagon/htp-kparams.cpp
++++ b/ggml/src/ggml-hexagon/htp-kparams.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ 
+ #ifndef M_LOG2E
+@@ -342,6 +343,34 @@
+     return S >= s_cross;
+ }
+ 
++// Opt-in until pixel drift from the different FP16 reduction order is acceptable.
++static bool htp_fa_a16_sd21_tiles(uint32_t queries, uint32_t keys, uint32_t heads, size_t & br, size_t & bc) {
++    static const bool enabled = [] {
++        const char * value = std::getenv("GGML_HEXAGON_A16_FAST_ATTN");
++        return value && std::strcmp(value, "1") == 0;
++    }();
++    if (!enabled) {
++        return false;
++    }
++    struct shape { uint32_t queries, keys, heads, br, bc; };
++    static constexpr shape measured[] = {
++        {4096,   77, 10, 2048, 128},
++        {1024, 1024, 20, 1024, 512},
++        {1024,   77, 20, 1024, 128},
++        { 256,  256, 40,  256, 256},
++        { 256,   77, 40,  256, 128},
++        {  64,   77, 40,   64, 128},
++    };
++    for (const auto & item : measured) {
++        if (queries == item.queries && keys == item.keys && heads == item.heads) {
++            br = item.br;
++            bc = item.bc;
++            return true;
++        }
++    }
++    return false;
++}
++
+ static bool htp_kparams_solve_flash_attn(
+     const struct ggml_hexagon_session * sess,
+     const struct ggml_tensor * op,
+@@ -432,7 +461,17 @@
+         const uint32_t DK_pad = hex_round_up(DK, 64);
+         const uint32_t DV_pad = hex_round_up(DV, 64);
+         size_t Br = 0, Bc = 0;
+-        int ret = hmx_fa_find_chunk_size(&Br, &Bc, G, DK_pad, DV_pad, neq1, nek1, vtcm_size, n_threads, (q->type == GGML_TYPE_F32), sinks != nullptr, n_head, fa_team_size);
++        bool use_measured = opt_arch == 81 && n_threads == 8 && vtcm_size == 8 * 1024 * 1024 &&
++            mdev_count == 1 && G == 1 && DK == 64 && DV == 64 && !sinks && !mask &&
++            q->ne[3] == 1 && k->ne[3] == 1 && v->ne[3] == 1 &&
++            q->type == GGML_TYPE_F32 && k->type == GGML_TYPE_F16 && v->type == GGML_TYPE_F16 &&
++            htp_fa_a16_sd21_tiles(neq1, nek1, n_head, Br, Bc);
++        if (use_measured) {
++            const bool pipeline = hmx_ceil_div(nek1, Bc) >= FA_MIN_KV_BLOCKS;
++            use_measured = hmx_fa_compute_vtcm_usage(G, DK_pad, DV_pad, Br, Bc, n_threads,
++                                                      pipeline, true, false, n_head) <= vtcm_size;
++        }
++        int ret = use_measured ? 0 : hmx_fa_find_chunk_size(&Br, &Bc, G, DK_pad, DV_pad, neq1, nek1, vtcm_size, n_threads, (q->type == GGML_TYPE_F32), sinks != nullptr, n_head, fa_team_size);
+         if (ret == 0) {
+             kparams->kernel_type = HTP_FA_KERNEL_HMX;
+             if (logit_softcap == 0.0f) {
+--- a/ggml/src/ggml-hexagon/htp/flash-attn-ops.c
++++ b/ggml/src/ggml-hexagon/htp/flash-attn-ops.c
+@@ -803,7 +803,8 @@
+ static void fa_phase_k_interleave(struct hmx_fa_context * factx, uint32_t kv_rows, size_t src_stride, void * curr_k, uint32_t kv_start, size_t buf_idx) {
+     work_queue_t wp = factx->octx->ctx->work_queue;
+     uint32_t n = 1;
+-    if (factx->n_threads > 1 && kv_rows >= factx->n_threads * 2) {
++    if (factx->n_threads > 1 && kv_rows >= factx->n_threads * 2 &&
++        !(factx->DK == 64 && factx->DV == 64 && factx->G == 1 && kv_rows <= 77)) {
+         n = factx->n_threads;
+     }
+     uint32_t rows_per_t = hex_align_up(hmx_ceil_div(kv_rows, n), 2);
+@@ -863,7 +864,8 @@
+                                   uint32_t                kv_start) {
+     work_queue_t wp = factx->octx->ctx->work_queue;
+     uint32_t n = 1;
+-    if (factx->n_threads > 1 && kv_rows >= factx->n_threads * 2) {
++    if (factx->n_threads > 1 && kv_rows >= factx->n_threads * 2 &&
++        !(factx->DK == 64 && factx->DV == 64 && factx->G == 1 && kv_rows <= 77)) {
+         n = factx->n_threads;
+     }
+     uint32_t rows_per_t = hex_align_up(hmx_ceil_div(kv_rows, n), 2);
+@@ -1420,7 +1422,8 @@
+                 }
+             } else {
+                 size_t c = 0;
+-                for (; c + 64 < kv_rows; c += 128) {
++                // The unrolled path requires two complete vectors. Mask tail lanes below.
++                for (; c + 128 <= kv_rows; c += 128) {
+                     size_t ci0 = c / 64;
+                     size_t ci1 = ci0 + 1;
+                     v_s_rowmax0 = Q6_Vhf_vmax_VhfVhf(v_s_rowmax0, my_row_buf0[ci0]);

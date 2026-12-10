@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+if [[ -f "$root/qvac-local.sh" ]]; then
+  source "$root/qvac-local.sh"
+fi
+export LD_LIBRARY_PATH="$root/build/bin${QVAC_FASTRPC_DIR:+:$QVAC_FASTRPC_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [[ ${1:-} == --fast-attention ]]; then
+  bundle="$root/build/fast-attention"
+  [[ -r "$bundle/libggml-hexagon.so.0" && -r "$bundle/libggml-htp-v81.so" ]] || {
+    echo "Missing A16 Flash Attention libraries in $bundle" >&2
+    exit 1
+  }
+  export LD_PRELOAD="$bundle/libggml-hexagon.so.0${LD_PRELOAD:+:$LD_PRELOAD}"
+  export GGML_HEXAGON_A16_FAST_ATTN=1
+  QVAC_DSP_DIR="$bundle"
+  shift
+fi
+export ADSP_LIBRARY_PATH="${QVAC_DSP_DIR:-$root/build/ggml/src/ggml-hexagon}${QVAC_FIRMWARE_DIR:+;$QVAC_FIRMWARE_DIR}"
+export DSP_LIBRARY_PATH="$ADSP_LIBRARY_PATH"
+program=sd-cli
+if [[ ${1:-} == --serve ]]; then
+  program=sd-server
+  shift
+fi
+exec "$root/build/bin/$program" --backend HTP0 --auto-fit off --conv-direct on --flash-attn on "$@"

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+steps=20
+backend=()
+while (( $# )); do
+    case "$1" in
+        --preview) steps=12 ;;
+        --fast-attention) backend=(--fast-attention) ;;
+        *) break ;;
+    esac
+    shift
+done
+exec "$root/sd-npu" "${backend[@]}" -m "$root/models/sd21-q8.gguf" --taesd "$root/models/taesd.safetensors" \
+    --prediction v -W 512 -H 512 --steps "$steps" --cfg-scale 7 --sampling-method euler_a "$@"

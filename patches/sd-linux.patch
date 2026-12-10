@@ -1,0 +1,165 @@
+diff --git a/cmake/ggml.cmake b/cmake/ggml.cmake
+index 6de71cf..2d4787d 100644
+--- a/cmake/ggml.cmake
++++ b/cmake/ggml.cmake
+@@ -49,7 +49,11 @@ function(sd_check_ggml_feature feature header symbol)
+         target_compile_definitions(${SD_LIB} PUBLIC ${feature}=1)
+     endif()
+ endfunction()
+-sd_check_ggml_feature(SD_GGML_HAS_FP8 ggml.h GGML_TYPE_F8_E4M3)
++# The loader's FP8 path references both formats.
++file(STRINGS "${sd_ggml_public_include}/ggml.h" sd_ggml_e5m2 REGEX "GGML_TYPE_F8_E5M2")
++if(sd_ggml_e5m2)
++    sd_check_ggml_feature(SD_GGML_HAS_FP8 ggml.h GGML_TYPE_F8_E4M3)
++endif()
+ sd_check_ggml_feature(SD_GGML_HAS_I8_TENSORWISE ggml.h ggml_mul_mat_i8_tensorwise)
+ sd_check_ggml_feature(SD_GGML_HAS_SAGE_ATTN ggml.h ggml_sage_attn)
+ sd_check_ggml_feature(SD_GGML_HAS_ROPE_APPLY ggml.h ggml_rope_apply)
+diff --git a/examples/CMakeLists.txt b/examples/CMakeLists.txt
+index e0dbb75..ba423c8 100644
+--- a/examples/CMakeLists.txt
++++ b/examples/CMakeLists.txt
+@@ -1,8 +1,14 @@
+ include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+ 
++option(SD_FAST_PNG "Use libdeflate for CLI and server PNG output" OFF)
++if(SD_FAST_PNG)
++    find_package(libdeflate CONFIG REQUIRED)
++endif()
++
+ add_subdirectory(cli)
+ add_subdirectory(fit-params)
+ add_subdirectory(server)
++
+ if(NOT SD_BUILD_SHARED_LIBS)
+     # ABot validation harnesses link engine internals not exported by the shared library.
+     add_subdirectory(abot-parity)
+diff --git a/examples/cli/CMakeLists.txt b/examples/cli/CMakeLists.txt
+index 90164cf..8aad228 100644
+--- a/examples/cli/CMakeLists.txt
++++ b/examples/cli/CMakeLists.txt
+@@ -18,6 +18,10 @@ target_include_directories(${TARGET} PRIVATE
+ )
+ install(TARGETS ${TARGET} RUNTIME)
+ target_link_libraries(${TARGET} PRIVATE stable-diffusion zip ${CMAKE_THREAD_LIBS_INIT})
++if(SD_FAST_PNG)
++    target_compile_definitions(${TARGET} PRIVATE SD_FAST_PNG)
++    target_link_libraries(${TARGET} PRIVATE libdeflate::libdeflate_shared)
++endif()
+ if(SD_WEBP)
+     target_compile_definitions(${TARGET} PRIVATE SD_USE_WEBP)
+     target_link_libraries(${TARGET} PRIVATE webp libwebpmux)
+diff --git a/examples/common/media_io.cpp b/examples/common/media_io.cpp
+index e878c88..0e2ea6e 100644
+--- a/examples/common/media_io.cpp
++++ b/examples/common/media_io.cpp
+@@ -20,6 +20,29 @@
+ #define STBI_WINDOWS_UTF8
+ #include "stb_image.h"
+ 
++#ifdef SD_FAST_PNG
++#include <libdeflate.h>
++#include <limits>
++
++static unsigned char* compress_png_data(unsigned char* input, int length, int* out_length, int) {
++    if (length < 0) return nullptr;
++    auto* compressor = libdeflate_alloc_compressor(1);
++    if (!compressor) return nullptr;
++
++    const size_t capacity = libdeflate_zlib_compress_bound(compressor, length);
++    auto* output = static_cast<unsigned char*>(std::malloc(capacity));
++    const size_t size = output ? libdeflate_zlib_compress(compressor, input, length, output, capacity) : 0;
++    libdeflate_free_compressor(compressor);
++    if (size == 0 || size > std::numeric_limits<int>::max()) {
++        std::free(output);
++        return nullptr;
++    }
++    *out_length = static_cast<int>(size);
++    return output;
++}
++#define STBIW_ZLIB_COMPRESS compress_png_data
++#endif
++
+ #define STB_IMAGE_WRITE_IMPLEMENTATION
+ #define STB_IMAGE_WRITE_STATIC
+ #define STBIW_WINDOWS_UTF8
+diff --git a/examples/server/CMakeLists.txt b/examples/server/CMakeLists.txt
+index d01f7a7..83768ae 100644
+--- a/examples/server/CMakeLists.txt
++++ b/examples/server/CMakeLists.txt
+@@ -105,6 +105,10 @@ target_include_directories(${TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+ 
+ install(TARGETS ${TARGET} RUNTIME)
+ target_link_libraries(${TARGET} PRIVATE stable-diffusion ${CMAKE_THREAD_LIBS_INIT})
++if(SD_FAST_PNG)
++    target_compile_definitions(${TARGET} PRIVATE SD_FAST_PNG)
++    target_link_libraries(${TARGET} PRIVATE libdeflate::libdeflate_shared)
++endif()
+ if(SD_WEBP)
+     target_compile_definitions(${TARGET} PRIVATE SD_USE_WEBP)
+     target_link_libraries(${TARGET} PRIVATE webp libwebpmux)
+diff --git a/examples/server/main.cpp b/examples/server/main.cpp
+index a10cb66..ab94ab9 100644
+--- a/examples/server/main.cpp
++++ b/examples/server/main.cpp
+@@ -1,4 +1,9 @@
+ #include <cstdlib>
++#ifdef __linux__
++#include <atomic>
++#include <chrono>
++#include <csignal>
++#endif
+ #include <iostream>
+ #include <mutex>
+ #include <string>
+@@ -18,6 +23,14 @@
+ #include "frontend/dist/gen_index_html.h"
+ #endif
+ 
++#ifdef __linux__
++static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "Signal handler requires lock-free atomic bool");
++static std::atomic<bool> shutdown_requested{false};
++static void request_shutdown(int) {
++    shutdown_requested.store(true, std::memory_order_relaxed);
++}
++#endif
++
+ static void print_usage(const char* argv0, const std::vector<ArgOptions>& options_list) {
+     std::cout << version_string() << "\n";
+     std::cout << "Usage: " << argv0 << " [options]\n\n";
+@@ -93,6 +106,11 @@ int main(int argc, const char** argv) {
+     LOG_DEBUG("%s", ctx_params.to_string().c_str());
+     LOG_DEBUG("%s", default_gen_params.to_string().c_str());
+ 
++#ifdef __linux__
++    // Allow context and FastRPC mappings to be released on service shutdown.
++    std::signal(SIGTERM, request_shutdown);
++    std::signal(SIGINT, request_shutdown);
++#endif
+     sd_ctx_params_t sd_ctx_params = ctx_params.to_sd_ctx_params_t();
+     ServerModels models;
+     if (!ctx_params.model_path.empty() || !ctx_params.diffusion_model_path.empty()) {
+@@ -168,7 +186,23 @@ int main(int argc, const char** argv) {
+     register_model_endpoints(svr, runtime);
+ 
+     LOG_INFO("listening on: http://%s:%d\n", svr_params.listen_ip.c_str(), svr_params.listen_port);
++#ifdef __linux__
++    std::atomic<bool> listen_finished{false};
++    std::thread shutdown_monitor([&] {
++        while (!listen_finished.load()) {
++            if (shutdown_requested.load(std::memory_order_relaxed) && svr.is_running()) {
++                svr.stop();
++                return;
++            }
++            std::this_thread::sleep_for(std::chrono::milliseconds(100));
++        }
++    });
++#endif
+     svr.listen(svr_params.listen_ip, svr_params.listen_port);
++#ifdef __linux__
++    listen_finished.store(true);
++    shutdown_monitor.join();
++#endif
+ 
+     {
+         std::lock_guard<std::mutex> lock(async_job_manager.mutex);

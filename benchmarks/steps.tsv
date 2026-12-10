@@ -1,0 +1,5 @@
+build	steps	warm_requests	median_s	min_s	max_s
+stock	12	4	4.2660	4.1911	4.2778
+stock	20	9	7.0243	6.9991	7.0657
+tuned	12	4	4.1974	4.1782	4.2086
+tuned	20	9	6.9474	6.8914	7.0534

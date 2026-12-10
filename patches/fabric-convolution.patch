@@ -1,0 +1,50 @@
+diff --git a/ggml/src/ggml-hexagon/htp-kparams.cpp b/ggml/src/ggml-hexagon/htp-kparams.cpp
+index e62a156fd..03421b5c2 100644
+--- a/ggml/src/ggml-hexagon/htp-kparams.cpp
++++ b/ggml/src/ggml-hexagon/htp-kparams.cpp
+@@ -3935,6 +3935,23 @@ static bool htp_conv2d_win_fit_vtcm(const struct htp_conv2d_win_shape & shape, s
+     return best_cost != UINT64_MAX;
+ }
+ 
++// Measured chunk widths for batched SD 2.1 convolutions on the 8 MiB v81.
++static uint32_t htp_conv2d_win_v81_chunk(uint32_t width, uint32_t cin, uint32_t cout) {
++    static constexpr struct { uint32_t width, cin, cout, chunk; } measured[] = {
++        {16, 640, 1280, 12}, {16, 1280, 1280, 12},
++        {32, 640, 640, 8},   {32, 960, 640, 4},    {32, 1280, 640, 12},
++        {32, 1280, 1280, 12}, {32, 1920, 640, 8},
++        {64, 320, 320, 16},  {64, 640, 640, 12},   {64, 640, 320, 12},
++        {64, 960, 320, 24},
++    };
++    for (const auto & entry : measured) {
++        if (entry.width == width && entry.cin == cin && entry.cout == cout) {
++            return entry.chunk;
++        }
++    }
++    return 0;
++}
++
+ // Implicit GEMM over sliding windows of fp16 input croutons (HMX activation:single), no im2col
+ static bool htp_kparams_conv2d_win(
+     const struct ggml_hexagon_session * sess,
+@@ -4043,7 +4060,20 @@ static bool htp_kparams_conv2d_win(
+     start.seg_t = (std::min)(HTP_CONV2D_WIN_MAX_SEG_T, (std::max)(HTP_CONV2D_WIN_SEG_TILES, (OW + 31) / 32));
+ 
+     struct htp_conv2d_win_fit fit = {};
+-    if (!htp_conv2d_win_fit_vtcm(shape, start, fit)) {
++    uint64_t cost = UINT64_MAX;
++    if (opt_arch == 81 && htp_session_vtcm_size(sess) == 8 * 1024 * 1024 && nth == 8 &&
++        KW == 3 && KH == 3 && N == 2 && IW == OW && IH == OH && OW == OH &&
++        p0 == 1 && p1 == 1 && d0 == 1 && d1 == 1 && whcn && w_rows && src0->type == GGML_TYPE_F16) {
++        const uint32_t chunk = htp_conv2d_win_v81_chunk(OW, Cin, Cout);
++        if (chunk && chunk <= n_tiles) {
++            auto candidate = start;
++            candidate.ct = chunk;
++            for (candidate.n_threads = nth; candidate.n_threads >= HTP_CONV2D_WIN_MIN_THREADS; --candidate.n_threads) {
++                htp_conv2d_win_consider_segments(shape, candidate, fit, cost);
++            }
++        }
++    }
++    if (cost == UINT64_MAX && !htp_conv2d_win_fit_vtcm(shape, start, fit)) {
+         return false;
+     }
+     const uint32_t rt_block = fit.rt_block;

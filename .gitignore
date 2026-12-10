@@ -1,0 +1,16 @@
+# Only explicitly reviewed release files belong in the public repository.
+*
+!/.gitignore
+!/README.md
+!/build-a16
+!/sd-npu
+!/sd21
+!/bench-v81.py
+!/patches/
+!/patches/sd-linux.patch
+!/patches/fabric-convolution.patch
+!/patches/fabric-fast-attention.patch
+!/benchmarks/
+!/benchmarks/attention.tsv
+!/benchmarks/steps.tsv
+!/benchmarks/cases.json

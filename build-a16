@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+export QEMU_LD_PREFIX="${QEMU_LD_PREFIX:-$PWD/x86-sysroot}"
+sdk="${HEXAGON_SDK_ROOT:-$PWD/hexagon-sdk}"
+fabric_dir="$PWD/fabric"
+build_dir="$PWD/build"
+targets=(sd-cli sd-server htp-v81)
+if [[ ${1:-} == --fast-attention ]]; then
+  fabric_dir="$PWD/fabric-fast"
+  build_dir="$PWD/build-fast"
+  targets=(ggml-hexagon htp-v81)
+fi
+cmake -S sd -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DSD_GGML_SOURCE_DIR="$fabric_dir/ggml" \
+  -DGGML_HEXAGON=ON -DHEXAGON_SDK_ROOT="$sdk" \
+  -DHEXAGON_TOOLS_ROOT="$sdk/tools/HEXAGON_Tools/21.0.04" \
+  -DPREBUILT_LIB_DIR=linux_aarch64 -DBUILD_SHARED_LIBS=ON \
+  -DSD_BUILD_SHARED_GGML_LIB=ON -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF \
+  -DSD_WEBP=OFF -DSD_WEBM=OFF -DSD_SERVER_BUILD_FRONTEND=OFF -DSD_FAST_PNG=ON
+cmake --build "$build_dir" --target "${targets[@]}" -j8
+if [[ ${1:-} == --fast-attention ]]; then
+  install -d build/fast-attention
+  install -m755 "$build_dir/bin/libggml-hexagon.so.0" build/fast-attention/
+  install -m755 "$build_dir/ggml/src/ggml-hexagon/libggml-htp-v81.so" build/fast-attention/
+fi

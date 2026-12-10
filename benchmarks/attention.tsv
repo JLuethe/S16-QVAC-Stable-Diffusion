@@ -1,0 +1,13 @@
+reference	candidate	prompt	seed	ref_s	candidate_s	saving_s	mean_abs_rgb_0_255	max_abs_rgb	PSNR_dB	exact_pixels_fraction
+A2	C2	a studio portrait of a woman wearing a blue linen jacket	42	6.92714	6.78084	0.14630	4.54798	155	28.85319	0.03166
+A2	C2	a misty pine forest beside a mountain lake at dawn	2718	6.94050	6.77374	0.16675	5.91507	190	27.66487	0.01210
+A2	C2	a red ceramic mug on a wooden table	314	6.90649	6.75911	0.14737	3.09830	114	33.60533	0.01502
+A2	C2	a studio portrait of a woman wearing a blue linen jacket	2718	6.93375	6.71107	0.22268	4.64147	235	27.30482	0.01460
+A2	C2	a misty pine forest beside a mountain lake at dawn	314	7.01045	6.71686	0.29359	2.93128	104	33.81079	0.02941
+A2	C2	a red ceramic mug on a wooden table	42	6.66448	6.70068	-0.03620	10.17934	204	22.38925	0.02659
+A3	C3	a red ceramic mug on a wooden table	42	6.82547	6.63601	0.18946	10.17934	204	22.38925	0.02659
+A3	C3	a misty pine forest beside a mountain lake at dawn	314	6.95096	6.74959	0.20136	2.93128	104	33.81079	0.02941
+A3	C3	a studio portrait of a woman wearing a blue linen jacket	2718	6.97108	6.72069	0.25039	4.64147	235	27.30482	0.01460
+A3	C3	a red ceramic mug on a wooden table	314	6.92437	6.70046	0.22391	3.09830	114	33.60533	0.01502
+A3	C3	a misty pine forest beside a mountain lake at dawn	2718	6.84415	6.70771	0.13644	5.91507	190	27.66487	0.01210
+A3	C3	a studio portrait of a woman wearing a blue linen jacket	42	6.83865	6.65803	0.18062	4.54798	155	28.85319	0.03166
