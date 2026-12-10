@@ -66,3 +66,7 @@ python bench-v81.py fast --fast-attention --cases benchmarks/cases.json
 python bench-v81.py original-reverse --reverse --cases benchmarks/cases.json
 python bench-v81.py fast-reverse --reverse --fast-attention --cases benchmarks/cases.json
 ```
+
+## Acknowledgments
+
+We used OpenAI Codex to adapt QVAC for the Zenbook A16, tune the Hexagon kernels, and test the changes on the laptop. Codex helped us catch an image regression by comparing same-seed outputs alongside timings. Thank you to OpenAI for building Codex.
