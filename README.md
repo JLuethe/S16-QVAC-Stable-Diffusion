@@ -70,3 +70,7 @@ python bench-v81.py fast-reverse --reverse --fast-attention --cases benchmarks/c
 ## Acknowledgments
 
 We used OpenAI Codex to adapt QVAC for the Zenbook A16, tune the Hexagon kernels, and test the changes on the laptop. Codex helped us catch an image regression by comparing same-seed outputs alongside timings. Thank you to OpenAI for building Codex.
+
+## License
+
+The scripts, patches, notes and measurements in this repository are released under the [MIT License](LICENSE). The patches modify Tether's qvac-ext-stable-diffusion.cpp and qvac-fabric-llm.cpp, both MIT licensed. Model weights are not included and keep their own licenses.
